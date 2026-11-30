@@ -182,6 +182,19 @@
   .g-lift { fill: none; stroke: var(--glass); stroke-width: 3; }
   .g-disc { fill: var(--brass); }
 
+  /* Abs section */
+  .absrow { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+  .abscount { font: 400 64px/1 var(--serif); font-variant-numeric: lining-nums tabular-nums; }
+  .abslabel { color: var(--muted); }
+  .absstrip { display: flex; flex-wrap: wrap; gap: 6px; }
+  .absday {
+    width: 36px; height: 36px; border: 1px solid var(--rule-soft); border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; color: var(--muted);
+  }
+  .absday.on { background: var(--glass); border-color: var(--glass); color: #0d1f1a; font-weight: 600; }
+  .absday.today { border-color: var(--brass); }
+
   .backup { display: flex; flex-wrap: wrap; gap: 12px; }
 
   @media (max-width: 820px) {
@@ -274,6 +287,7 @@
               <option value="legs">Legs</option>
             </select>
           </div>
+          <label class="toggle"><input type="checkbox" id="abs"><span>Buikspieren getraind</span></label>
         </div>
         <div class="actions">
           <button type="submit" class="btn">Save day</button>
@@ -288,6 +302,16 @@
       <p class="hint">Your running total against the steady pace needed to reach the goal.</p>
       <svg id="chart" viewBox="0 0 640 250" role="img" aria-label="Cumulative zone 2 minutes"></svg>
       <p class="legend" id="legend"></p>
+    </section>
+
+    <section class="block" aria-labelledby="h-abs">
+      <h2 id="h-abs">Buikspieren getraind</h2>
+      <p class="hint">Tick the box when you log a day. Filled squares are the days you trained your abs.</p>
+      <div class="absrow">
+        <span class="abscount" id="absCount">0</span>
+        <span class="abslabel" id="absLabel"></span>
+      </div>
+      <div class="absstrip" id="absStrip" role="list"></div>
     </section>
 
     <section class="block" aria-labelledby="h-cal">
@@ -320,6 +344,7 @@
     goalMinutes: 1000,
     liftMin: 15,
     liftMax: 15,          // set higher than liftMin for a range, for example 12 and 15
+    absTarget: 0,         // number of abs days you want this month, 0 for no target
     storageKey: 'zone2-tracker-2026-12'
   };
 
@@ -391,7 +416,8 @@
       const min = Math.max(0, Math.min(1440, Math.round(Number(e.min) || 0)));
       const lift = !!e.lift;
       const type = lift && LIFT_TYPES.includes(e.type) ? e.type : '';
-      if (min > 0 || lift) out[k] = { min, lift, type };
+      const abs = !!e.abs;
+      if (min > 0 || lift || abs) out[k] = { min, lift, type, abs };
     }
     return out;
   }
@@ -424,7 +450,7 @@
     const ti = timeInfo();
     const daily = [];
     const types = { push: 0, pull: 0, legs: 0 };
-    let total = 0, logged = 0, lifts = 0;
+    let total = 0, logged = 0, lifts = 0, absDays = 0;
     for (let d = 1; d <= dim; d++) {
       const e = entries[dayKey(d)];
       const m = e ? e.min : 0;
@@ -432,6 +458,7 @@
       total += m;
       if (m > 0) logged++;
       if (e && e.lift) { lifts++; if (e.type) types[e.type]++; }
+      if (e && e.abs) absDays++;
     }
     const todayLogged = ti.inMonth && daily[ti.todayDay - 1] > 0;
     // Days that count as finished for the pace comparison (today counts once you log it).
@@ -442,7 +469,7 @@
     // Days still open, counting today until the month ends.
     const daysLeft = ti.before ? dim : (ti.inMonth ? dim - ti.elapsed + 1 : 0);
     const needed = remaining === 0 ? 0 : (daysLeft > 0 ? Math.ceil(remaining / daysLeft) : 0);
-    return { ti, daily, types, total, logged, lifts, doneDays, expected, remaining, daysLeft, needed, goal };
+    return { ti, daily, types, total, logged, lifts, absDays, doneDays, expected, remaining, daysLeft, needed, goal };
   }
 
   /* ---------- Dial ---------- */
@@ -605,6 +632,25 @@
     $('legend').textContent = `The brass line is your running total. The dashed line is a steady ${fmt(goal / dim)} minutes a day. The horizontal axis shows the day of the month.`;
   }
 
+  /* ---------- Abs ---------- */
+  function renderAbs(c) {
+    const target = CONFIG.absTarget;
+    $('absCount').textContent = c.absDays;
+    $('absLabel').textContent = target > 0
+      ? `of ${target} ${target === 1 ? 'day' : 'days'} this month`
+      : `${c.absDays === 1 ? 'day' : 'days'} this month`;
+    let h = '';
+    for (let d = 1; d <= dim; d++) {
+      const e = entries[dayKey(d)];
+      const on = !!(e && e.abs);
+      const cls = ['absday'];
+      if (on) cls.push('on');
+      if (c.ti.inMonth && d === c.ti.todayDay) cls.push('today');
+      h += `<div class="${cls.join(' ')}" role="listitem" title="${longDate(d)}" aria-label="${longDate(d)}: ${on ? 'buikspieren getraind' : 'niet getraind'}">${d}</div>`;
+    }
+    $('absStrip').innerHTML = h;
+  }
+
   /* ---------- Calendar ---------- */
   function glyph(min, lift) {
     const r = min > 0 ? Math.max(2.5, 14 * Math.sqrt(Math.min(1, min / 90))) : 0;
@@ -636,7 +682,7 @@
         if (c.ti.inMonth && day === c.ti.todayDay) cls.push('today');
         if (k === selected) cls.push('selected');
         const typeWord = e && e.type ? `, ${e.type}` : '';
-        const label = `${longDate(day)}: ${m} minutes${e && e.lift ? `, lifted${typeWord}` : ''}`;
+        const label = `${longDate(day)}: ${m} minutes${e && e.lift ? `, lifted${typeWord}` : ''}${e && e.abs ? ', buikspieren getraind' : ''}`;
         h += `<button type="button" class="${cls.join(' ')}" data-key="${k}" aria-label="${label}" aria-pressed="${k === selected}">` +
              `<span class="n">${day}</span>` +
              (e && e.type ? `<span class="t" aria-hidden="true">${cap(e.type)}</span>` : '') +
@@ -663,6 +709,7 @@
     $('minutes').value = e && e.min > 0 ? e.min : '';
     $('lift').checked = !!(e && e.lift);
     $('liftType').value = e && e.type ? e.type : '';
+    $('abs').checked = !!(e && e.abs);
     syncTypeField();
   }
 
@@ -687,6 +734,7 @@
     renderReadout(c);
     renderQuote(c);
     renderChart(c);
+    renderAbs(c);
     renderCalendar(c);
   }
 
@@ -705,7 +753,8 @@
     const min = Math.max(0, Math.min(600, Number.isFinite(raw) ? raw : 0));
     const lift = $('lift').checked;
     const type = lift ? $('liftType').value : '';
-    if (min === 0 && !lift) delete entries[k]; else entries[k] = { min, lift, type };
+    const abs = $('abs').checked;
+    if (min === 0 && !lift && !abs) delete entries[k]; else entries[k] = { min, lift, type, abs };
     persist();
     fillForm();
     renderAll();
